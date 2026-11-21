@@ -30,8 +30,15 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useMemo, useState } from "react";
 import type { RequestStatus, RestockRequest, Urgency } from "@/lib/domain";
-
-const STORAGE_KEY = "scanstock-demo-requests";
+import { canTransition, transitionRequest } from "@/lib/workflow";
+import {
+  DASH_EVENT_KEY,
+  DASH_STORAGE_KEY,
+  LEGACY_SCAN_STORAGE_KEY,
+  parseEventMap,
+  parseRequests,
+  type DemoRequestEvent
+} from "@/lib/demo-storage";
 
 const seedRequests: RestockRequest[] = [
   { id:"RS-1048", stockPointId:"sp-3", itemName:"55 gal trash bags", locationName:"The Juniper Hotel", areaName:"Kitchen storage", supplierName:"CleanSource", quantity:3, unit:"boxes", urgency:"out", note:"Last box opened this morning.", status:"requested", createdAt:"2026-11-20T08:42:00-08:00", updatedAt:"2026-11-20T08:42:00-08:00" },
@@ -73,6 +80,11 @@ const nextStatus: Partial<Record<RequestStatus,RequestStatus>> = {
   requested:"approved", approved:"ordered", ordered:"received"
 };
 
+const seedEvents:Record<string,DemoRequestEvent[]> = Object.fromEntries(seedRequests.map(request=>[
+  request.id,
+  [{id:`evt-${request.id}-created`,requestId:request.id,status:"requested",label:"Request submitted",at:request.createdAt}]
+]));
+
 function relativeTime(value:string) {
   const minutes = Math.max(1,Math.round((new Date("2026-11-20T10:00:00-08:00").getTime()-new Date(value).getTime())/60000));
   if(minutes<60) return `${minutes}m ago`;
@@ -93,22 +105,43 @@ export default function Dashboard() {
   const [status,setStatus]=useState<"all"|RequestStatus>("all");
   const [selected,setSelected]=useState<RestockRequest|null>(seedRequests[0]);
   const [menuOpen,setMenuOpen]=useState(false);
+  const [events,setEvents]=useState<Record<string,DemoRequestEvent[]>>(seedEvents);
   const [ready,setReady]=useState(false);
 
   useEffect(()=>{
-    try {
-      const saved=localStorage.getItem(STORAGE_KEY);
-      if(saved) {
-        const parsed=JSON.parse(saved) as RestockRequest[];
-        if(Array.isArray(parsed)&&parsed.length) setRequests(parsed);
-      }
-    } catch {}
+    const loadRequests=(preferLegacy=false)=>{
+      const first=preferLegacy?LEGACY_SCAN_STORAGE_KEY:DASH_STORAGE_KEY;
+      const second=preferLegacy?DASH_STORAGE_KEY:LEGACY_SCAN_STORAGE_KEY;
+      const raw=localStorage.getItem(first) ?? localStorage.getItem(second);
+      setRequests(parseRequests(raw,seedRequests));
+    };
+    loadRequests();
+    setEvents({...seedEvents,...parseEventMap(localStorage.getItem(DASH_EVENT_KEY))});
+    const onStorage=(event:StorageEvent)=>{
+      if(event.key===DASH_STORAGE_KEY) loadRequests();
+      if(event.key===LEGACY_SCAN_STORAGE_KEY) loadRequests(true);
+      if(event.key===DASH_EVENT_KEY) setEvents({...seedEvents,...parseEventMap(event.newValue)});
+    };
+    const onScan=()=>loadRequests(true);
+    window.addEventListener("storage",onStorage);
+    window.addEventListener("scanstock:requests",onScan);
     setReady(true);
+    return ()=>{
+      window.removeEventListener("storage",onStorage);
+      window.removeEventListener("scanstock:requests",onScan);
+    };
   },[]);
 
   useEffect(()=>{
-    if(ready) localStorage.setItem(STORAGE_KEY,JSON.stringify(requests));
+    if(!ready) return;
+    const serialized=JSON.stringify(requests);
+    localStorage.setItem(DASH_STORAGE_KEY,serialized);
+    localStorage.setItem(LEGACY_SCAN_STORAGE_KEY,serialized);
   },[requests,ready]);
+
+  useEffect(()=>{
+    if(ready) localStorage.setItem(DASH_EVENT_KEY,JSON.stringify(events));
+  },[events,ready]);
 
   const filtered=useMemo(()=>requests.filter(request=>{
     const text=`${request.itemName} ${request.locationName} ${request.areaName} ${request.supplierName??""}`.toLowerCase();
@@ -122,16 +155,28 @@ export default function Dashboard() {
 
   function transition(request:RestockRequest,target?:RequestStatus) {
     const next=target??nextStatus[request.status];
-    if(!next) return;
-    const updated={...request,status:next,updatedAt:new Date().toISOString()};
+    if(!next || !canTransition(request.status,next)) return;
+    const at=new Date().toISOString();
+    const updated=transitionRequest(request,next,at);
+    const event:DemoRequestEvent={
+      id:`evt-${request.id}-${at}`,
+      requestId:request.id,
+      status:next,
+      label:next==="dismissed"?"Request dismissed":`Marked ${statusMeta[next].label.toLowerCase()}`,
+      at
+    };
     setRequests(list=>list.map(item=>item.id===request.id?updated:item));
+    setEvents(map=>({...map,[request.id]:[...(map[request.id]??seedEvents[request.id]??[]),event]}));
     setSelected(updated);
   }
 
   function resetDemo(){
     setRequests(seedRequests);
+    setEvents(seedEvents);
     setSelected(seedRequests[0]);
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(DASH_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_SCAN_STORAGE_KEY);
+    localStorage.removeItem(DASH_EVENT_KEY);
   }
 
   return <div className="min-h-screen bg-[#f5f6f2] text-[#17201b]">
@@ -212,7 +257,7 @@ function RequestsView({requests,query,setQuery,status,setStatus,selected,setSele
     <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-[#dfe4de] bg-white p-3 md:flex-row md:items-center">
       <label className="relative flex-1"><span className="sr-only">Search requests</span><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8a958e]" size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search item, location, or supplier" className="h-11 w-full rounded-xl border border-[#dfe4de] bg-[#f8f9f6] pl-10 pr-3 text-sm outline-none focus:border-[#087a55]"/></label>
       <div className="flex gap-2 overflow-x-auto">{(["all","requested","approved","ordered","received"] as const).map(value=><button key={value} onClick={()=>setStatus(value)} aria-pressed={status===value} className={`h-10 whitespace-nowrap rounded-xl px-3 text-xs font-bold capitalize ${status===value?"bg-[#17362b] text-white":"bg-[#f2f4f0] text-[#66736b]"}`}>{value==="all"?"All requests":statusMeta[value].label}</button>)}</div>
-      <button className="grid size-10 shrink-0 place-items-center rounded-xl border border-[#dfe4de]" aria-label="More filters"><Filter size={17}/></button>
+      <span className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[#dfe4de] bg-[#f7f8f5] px-3 text-xs font-bold text-[#7a867e]" title="Additional filters are disabled in this demo"><Filter size={15}/>Demo filters</span>
     </div>
     <div className="grid gap-5 xl:grid-cols-[1fr_390px]">
       <section className="overflow-hidden rounded-2xl border border-[#dfe4de] bg-white">
@@ -225,12 +270,12 @@ function RequestsView({requests,query,setQuery,status,setStatus,selected,setSele
           <ArrowRight className="hidden text-[#9ba59f] md:block" size={16}/>
         </button>)}
       </section>
-      <RequestDetail request={selected} transition={transition} onClose={()=>setSelected(null)}/>
+      <RequestDetail request={selected} events={selected?events[selected.id]??[]:[]} transition={transition} onClose={()=>setSelected(null)}/>
     </div>
   </div>;
 }
 
-function RequestDetail({request,transition,onClose}:{request:RestockRequest|null;transition:(r:RestockRequest,target?:RequestStatus)=>void;onClose:()=>void}) {
+function RequestDetail({request,events,transition,onClose}:{request:RestockRequest|null;events:DemoRequestEvent[];transition:(r:RestockRequest,target?:RequestStatus)=>void;onClose:()=>void}) {
   if(!request)return <aside className="hidden min-h-96 place-items-center rounded-2xl border border-dashed border-[#cfd7d1] p-8 text-center xl:grid"><div><PackageOpen className="mx-auto mb-3 text-[#9aa59e]"/><p className="text-sm font-bold">Select a request</p><p className="mt-1 text-xs text-[#8a958e]">Details and actions appear here.</p></div></aside>;
   const next=nextStatus[request.status];
   return <aside className="fixed inset-x-3 bottom-3 top-20 z-40 overflow-y-auto rounded-2xl border border-[#dfe4de] bg-white p-5 shadow-2xl xl:sticky xl:top-24 xl:block xl:max-h-[calc(100vh-120px)] xl:shadow-sm">
@@ -238,7 +283,7 @@ function RequestDetail({request,transition,onClose}:{request:RestockRequest|null
     <div className="mb-5 flex items-center justify-between rounded-xl bg-[#f5f7f3] p-4"><div><p className="text-xs text-[#7d8981]">Requested quantity</p><p className="mt-1 text-2xl font-extrabold">{request.quantity} <span className="text-sm font-semibold text-[#66736b]">{request.unit}</span></p></div><StatusBadge status={request.status}/></div>
     <dl className="space-y-4 text-sm"><div className="flex gap-3"><MapPin className="mt-0.5 text-[#087a55]" size={17}/><div><dt className="text-xs text-[#859087]">Location</dt><dd className="font-bold">{request.areaName}</dd><dd className="text-xs text-[#78847c]">{request.locationName}</dd></div></div><div className="flex gap-3"><Truck className="mt-0.5 text-[#087a55]" size={17}/><div><dt className="text-xs text-[#859087]">Preferred supplier</dt><dd className="font-bold">{request.supplierName??"Not assigned"}</dd></div></div><div className="flex gap-3"><Clock3 className="mt-0.5 text-[#087a55]" size={17}/><div><dt className="text-xs text-[#859087]">Reported</dt><dd className="font-bold">{relativeTime(request.createdAt)}</dd></div></div></dl>
     {request.note&&<div className="mt-5 rounded-xl border border-[#e2e7e2] p-4"><p className="text-xs font-bold text-[#7c8880]">Staff note</p><p className="mt-1 text-sm leading-6">{request.note}</p></div>}
-    <div className="mt-6"><p className="mb-3 text-xs font-extrabold uppercase tracking-[.11em] text-[#89948d]">Activity</p><div className="relative space-y-4 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-[#dfe4de]"><Timeline label="Request submitted" time={relativeTime(request.createdAt)} active/>{request.status!=="requested"&&<Timeline label={request.status==="dismissed"?"Request dismissed":`Marked ${statusMeta[request.status].label.toLowerCase()}`} time="Updated recently" active/>}<Timeline label="Next step pending" time={next?statusMeta[next].label:"Complete"}/></div></div>
+    <div className="mt-6"><p className="mb-3 text-xs font-extrabold uppercase tracking-[.11em] text-[#89948d]">Activity</p><div className="relative space-y-4 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-px before:bg-[#dfe4de]">{events.map((event,index)=><Timeline key={event.id} label={event.label} time={relativeTime(event.at)} active={index===events.length-1}/>)}<Timeline label={next?`Next: ${statusMeta[next].label}`:"Workflow complete"} time={next?"Awaiting manager action":"No further action"}/></div></div>
     <div className="sticky bottom-0 mt-7 border-t border-[#e4e8e4] bg-white pt-4">{next?<button onClick={()=>transition(request)} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#087a55] text-sm font-extrabold text-white">{next==="approved"?"Approve request":next==="ordered"?"Record as ordered":"Mark received"}<ArrowRight size={17}/></button>:request.status==="received"?<div className="flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-50 text-sm font-bold text-emerald-700"><CheckCircle2 size={18}/>Restock complete</div>:null}{["requested","approved"].includes(request.status)&&<button onClick={()=>transition(request,"dismissed")} className="mt-2 h-10 w-full text-xs font-bold text-[#7a867e]">Dismiss request</button>}</div>
   </aside>;
 }
@@ -251,6 +296,6 @@ function LocationsView(){const locations=[{name:"The Juniper Hotel",address:"121
 
 function SuppliersView({requests}:{requests:RestockRequest[]}){const suppliers=["GuestSupply Co.","CleanSource","OfficeHub"];return <GenericPage title="Suppliers" subtitle="Requests grouped by the vendors you already use." action="Add supplier"><div className="grid gap-4 lg:grid-cols-3">{suppliers.map(name=>{const related=requests.filter(r=>r.supplierName===name&&["requested","approved","ordered"].includes(r.status));return <article key={name} className="rounded-2xl border border-[#dfe4de] bg-white p-5"><span className="mb-5 grid size-11 place-items-center rounded-xl bg-[#edf5f0] text-[#087a55]"><Store size={20}/></span><h3 className="font-extrabold">{name}</h3><p className="mt-1 text-xs text-[#849087]">Preferred supplier · {related.length} active</p><div className="mt-5 space-y-2">{related.length?related.map(r=><div key={r.id} className="flex justify-between rounded-xl bg-[#f6f7f4] p-3 text-sm"><span>{r.itemName}</span><b>{r.quantity} {r.unit}</b></div>):<p className="rounded-xl bg-[#f6f7f4] p-3 text-sm text-[#7d8981]">No pending requests</p>}</div></article>})}</div></GenericPage>}
 
-function LabelsView(){const [selected,setSelected]=useState(0);const item=inventory[selected];const origin=typeof window!=="undefined"?window.location.origin:"https://scanstock.vercel.app";return <GenericPage title="QR labels" subtitle="Print a label for every shelf, closet, or bin." action="Print selected"><div className="grid gap-6 xl:grid-cols-[1fr_400px]"><section className="overflow-hidden rounded-2xl border border-[#dfe4de] bg-white"><div className="border-b border-[#e8ece8] p-4 text-sm font-bold">Select a stock point</div>{inventory.map((entry,index)=><button key={entry.sku} onClick={()=>setSelected(index)} className={`flex w-full items-center gap-3 border-b border-[#edf0ed] p-4 text-left last:border-0 ${selected===index?"bg-[#f0f7f3]":""}`}><span className={`grid size-5 place-items-center rounded-full border ${selected===index?"border-[#087a55] bg-[#087a55] text-white":"border-[#cbd3cd]"}`}>{selected===index&&<Check size={13}/>}</span><span><b className="block text-sm">{entry.name}</b><span className="text-xs text-[#849087]">{entry.area}</span></span></button>)}</section><aside><div className="mb-3 flex items-center justify-between"><p className="text-sm font-bold">Label preview</p><button className="flex items-center gap-2 text-xs font-bold text-[#087a55]"><Printer size={15}/>Print</button></div><div className="rounded-2xl border-2 border-[#17201b] bg-white p-6 text-center shadow-sm"><div className="mb-5 flex items-center justify-center gap-2 font-extrabold"><span className="grid size-7 place-items-center rounded-lg bg-[#087a55] text-white"><QrCode size={15}/></span>ScanStock</div><QRCodeSVG value={`${origin}/scan/${item.token}`} size={190} level="M" marginSize={1} className="mx-auto"/><h3 className="mt-5 text-xl font-extrabold">{item.name}</h3><p className="mt-1 text-sm text-[#66736b]">{item.area}</p><div className="my-4 border-t border-dashed border-[#bfc8c1]"/><p className="text-sm font-bold">Running low? Scan to request more.</p><p className="mt-2 text-[10px] text-[#8a958e]">{item.sku} · The Juniper Hotel</p></div><p className="mt-3 text-center text-xs text-[#7d8981]">US Letter · 3 × 4 label sheet · High contrast</p></aside></div></GenericPage>}
+function LabelsView(){const [selected,setSelected]=useState(0);const [origin,setOrigin]=useState("");useEffect(()=>setOrigin(window.location.origin),[]);const item=inventory[selected];const encodedUrl=origin?`${origin}/scan/${encodeURIComponent(item.token)}`:"";const print=()=>window.print();return <GenericPage title="QR labels" subtitle="Print a label for every shelf, closet, or bin." action="Print selected" onAction={print}><div className="grid gap-6 xl:grid-cols-[1fr_400px]"><section className="overflow-hidden rounded-2xl border border-[#dfe4de] bg-white"><div className="border-b border-[#e8ece8] p-4 text-sm font-bold">Select a stock point</div>{inventory.map((entry,index)=><button key={entry.sku} onClick={()=>setSelected(index)} className={`flex w-full items-center gap-3 border-b border-[#edf0ed] p-4 text-left last:border-0 ${selected===index?"bg-[#f0f7f3]":""}`}><span className={`grid size-5 place-items-center rounded-full border ${selected===index?"border-[#087a55] bg-[#087a55] text-white":"border-[#cbd3cd]"}`}>{selected===index&&<Check size={13}/>}</span><span><b className="block text-sm">{entry.name}</b><span className="text-xs text-[#849087]">{entry.area}</span></span></button>)}</section><aside><div className="mb-3 flex items-center justify-between"><p className="text-sm font-bold">Label preview</p><button onClick={print} className="flex items-center gap-2 text-xs font-bold text-[#087a55]"><Printer size={15}/>Print</button></div><div id="print-label" className="rounded-2xl border-2 border-[#17201b] bg-white p-6 text-center shadow-sm"><div className="mb-5 flex items-center justify-center gap-2 font-extrabold"><span className="grid size-7 place-items-center rounded-lg bg-[#087a55] text-white"><QrCode size={15}/></span>ScanStock</div>{encodedUrl?<QRCodeSVG value={encodedUrl} size={190} level="M" marginSize={1} className="mx-auto"/>:<div className="mx-auto size-[190px] animate-pulse rounded-xl bg-slate-100" aria-label="Preparing QR code"/>}<h3 className="mt-5 text-xl font-extrabold">{item.name}</h3><p className="mt-1 text-sm text-[#66736b]">{item.area}</p><div className="my-4 border-t border-dashed border-[#bfc8c1]"/><p className="text-sm font-bold">Running low? Scan to request more.</p><p className="mt-2 break-all text-[9px] text-[#8a958e]">{encodedUrl||"Preparing secure label URL…"}</p><p className="mt-1 text-[10px] text-[#8a958e]">{item.sku} · The Juniper Hotel</p></div><p className="mt-3 text-center text-xs text-[#7d8981]">US Letter · High contrast · Selected label only</p></aside></div><style jsx global>{`@media print{body *{visibility:hidden!important}#print-label,#print-label *{visibility:visible!important}#print-label{position:absolute!important;left:50%!important;top:24px!important;transform:translateX(-50%)!important;width:360px!important;box-shadow:none!important;background:#fff!important}}`}</style></GenericPage>}
 
-function GenericPage({title,subtitle,action,children}:{title:string;subtitle:string;action:string;children:React.ReactNode}){return <div><div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><h2 className="text-3xl font-extrabold tracking-tight">{title}</h2><p className="mt-1 text-[#66736b]">{subtitle}</p></div><button className="inline-flex h-11 items-center justify-center gap-2 self-start rounded-xl bg-[#087a55] px-4 text-sm font-bold text-white">{action}<ArrowRight size={16}/></button></div>{children}</div>}
+function GenericPage({title,subtitle,action,onAction,children}:{title:string;subtitle:string;action:string;onAction?:()=>void;children:React.ReactNode}){return <div><div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><h2 className="text-3xl font-extrabold tracking-tight">{title}</h2><p className="mt-1 text-[#66736b]">{subtitle}</p></div>{onAction?<button onClick={onAction} className="inline-flex h-11 items-center justify-center gap-2 self-start rounded-xl bg-[#087a55] px-4 text-sm font-bold text-white">{action}<Printer size={16}/></button>:<span className="inline-flex h-10 items-center gap-2 self-start rounded-xl border border-[#dfe4de] bg-white px-3 text-xs font-bold text-[#7a867e]" title={`${action} is disabled in this read-only demo`}><CircleUserRound size={15}/>Read-only demo</span>}</div>{children}</div>}
