@@ -216,7 +216,7 @@ export default function Dashboard() {
 
       <main className="mx-auto max-w-[1500px] px-4 pb-28 pt-6 md:px-7 md:pt-8 lg:pb-10">
         {view==="overview"&&<Overview requests={requests} open={open.length} urgent={urgent.length} ordered={ordered.length} completed={completed.length} onOpenRequest={request=>{setSelected(request);setView("requests")}} onViewAll={()=>setView("requests")}/>}
-        {view==="requests"&&<RequestsView requests={filtered} query={query} setQuery={setQuery} status={status} setStatus={setStatus} selected={selected} setSelected={setSelected} transition={transition}/>}
+        {view==="requests"&&<RequestsView requests={filtered} query={query} setQuery={setQuery} status={status} setStatus={setStatus} selected={selected} setSelected={setSelected} events={events} transition={transition}/>} 
         {view==="inventory"&&<InventoryView/>}
         {view==="locations"&&<LocationsView/>}
         {view==="suppliers"&&<SuppliersView requests={requests}/>}
@@ -251,7 +251,7 @@ function Overview({requests,open,urgent,ordered,completed,onOpenRequest,onViewAl
 
 function Progress({label,value,count}:{label:string;value:number;count:string}){return <div><div className="mb-2 flex justify-between text-xs"><b>{label}</b><span className="text-white/50">{count}</span></div><div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-[#d8f265]" style={{width:`${value}%`}}/></div></div>}
 
-function RequestsView({requests,query,setQuery,status,setStatus,selected,setSelected,transition}:{requests:RestockRequest[];query:string;setQuery:(v:string)=>void;status:"all"|RequestStatus;setStatus:(v:"all"|RequestStatus)=>void;selected:RestockRequest|null;setSelected:(r:RestockRequest|null)=>void;transition:(r:RestockRequest,target?:RequestStatus)=>void}) {
+function RequestsView({requests,query,setQuery,status,setStatus,selected,setSelected,events,transition}:{requests:RestockRequest[];query:string;setQuery:(v:string)=>void;status:"all"|RequestStatus;setStatus:(v:"all"|RequestStatus)=>void;selected:RestockRequest|null;setSelected:(r:RestockRequest|null)=>void;events:Record<string,DemoRequestEvent[]>;transition:(r:RestockRequest,target?:RequestStatus)=>void}) {
   return <div>
     <div className="mb-6"><h2 className="text-3xl font-extrabold tracking-tight">Restock inbox</h2><p className="mt-1 text-[#66736b]">Review every scan before you place an order.</p></div>
     <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-[#dfe4de] bg-white p-3 md:flex-row md:items-center">
