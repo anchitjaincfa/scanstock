@@ -1,0 +1,1 @@
+import Link from"next/link";export default function Home(){return <main><h1>ScanStock</h1><p>Scan it. Restock it.</p><Link href="/scan/paper-towels-lobby">Try a staff scan</Link> <Link href="/dashboard">Open manager demo</Link></main>}
