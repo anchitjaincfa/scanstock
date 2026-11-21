@@ -37,7 +37,8 @@ export function ScanFlow({ stockPoint }: { stockPoint: StockPoint }) {
     setSubmitting(true);
     window.setTimeout(() => {
       try {
-        const next = upsertRestockRequest(requests, stockPoint, { quantity, urgency, note });
+        const latestRequests = readRequests();
+        const next = upsertRestockRequest(latestRequests, stockPoint, { quantity, urgency, note });
         writeRequests(next.requests);
         setRequests(next.requests);
         setResult({ request: next.request, merged: next.merged });
@@ -55,7 +56,7 @@ export function ScanFlow({ stockPoint }: { stockPoint: StockPoint }) {
         <section className="overflow-hidden rounded-3xl border border-[#cfe1d5] bg-white shadow-[0_18px_50px_rgba(23,32,27,.08)]">
           <div className="bg-[#087a55] px-7 py-9 text-white">
             <div className="mb-6 grid h-14 w-14 place-items-center rounded-2xl bg-white/15"><Check size={30} strokeWidth={3} /></div>
-            <p className="text-sm font-bold text-white/75">{result.merged ? "Existing request updated" : "Request sent"}</p>
+            <p className="text-sm font-bold text-white/75">{result.merged ? "Existing request updated" : "Request saved"}</p>
             <h1 className="mt-1 text-3xl font-extrabold tracking-tight">You’re all set.</h1>
             <p className="mt-3 leading-6 text-white/80">The operations team can now see this in their restock inbox.</p>
           </div>
@@ -67,7 +68,7 @@ export function ScanFlow({ stockPoint }: { stockPoint: StockPoint }) {
               </div>
               <div className="mt-5 flex gap-6 border-t border-[#dbe2dc] pt-4 text-sm"><div><p className="text-[#66736b]">Quantity</p><p className="mt-1 font-bold">{result.request.quantity} {stockPoint.unit}</p></div><div><p className="text-[#66736b]">Status</p><p className="mt-1 flex items-center gap-1.5 font-bold"><span className="h-2 w-2 rounded-full bg-[#087a55]" /> Requested</p></div></div>
             </div>
-            {result.merged && <p className="mt-4 flex gap-2 rounded-xl bg-amber-50 p-3 text-sm leading-5 text-amber-900"><Sparkles className="mt-0.5 shrink-0" size={17} />We added this scan to the open request instead of creating a duplicate.</p>}
+            {result.merged && <p className="mt-4 flex gap-2 rounded-xl bg-amber-50 p-3 text-sm leading-5 text-amber-900"><Sparkles className="mt-0.5 shrink-0" size={17} />We replaced the requested quantity with your latest count and kept one open request.</p>}
             <button onClick={() => { setResult(null); setNote(""); }} className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-[#dbe2dc] bg-white font-bold"><RotateCcw size={17} /> Report again</button>
           </div>
         </section>
@@ -89,7 +90,7 @@ export function ScanFlow({ stockPoint }: { stockPoint: StockPoint }) {
         </div>
         {ready && existing && (
           <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4">
-            <div className="flex gap-3"><AlertCircle className="mt-0.5 shrink-0 text-amber-700" size={19} /><div><p className="font-bold text-amber-950">A request is already open</p><p className="mt-1 text-sm leading-5 text-amber-900/75">{existing.quantity} {existing.unit} are currently marked {existing.status}. This scan will update that request.</p></div></div>
+            <div className="flex gap-3"><AlertCircle className="mt-0.5 shrink-0 text-amber-700" size={19} /><div><p className="font-bold text-amber-950">A request is already open</p><p className="mt-1 text-sm leading-5 text-amber-900/75">{existing.quantity} {existing.unit} are currently marked {existing.status}. {existing.status === "requested" ? "Submitting will replace its quantity with your latest count." : "Submitting will create a new request without changing it."}</p></div></div>
           </div>
         )}
         <div className="mt-7">

@@ -29,13 +29,13 @@ export function upsertRestockRequest(
   input: { quantity: number; urgency: Urgency; note?: string }
 ): { requests: RestockRequest[]; request: RestockRequest; merged: boolean } {
   const now = new Date().toISOString();
-  const existing = findOpenRequest(requests, stockPoint.id);
+  const existing = requests.find((request) => request.stockPointId === stockPoint.id && request.status === "requested");
   if (existing) {
     const request: RestockRequest = {
       ...existing,
-      quantity: existing.quantity + input.quantity,
+      quantity: input.quantity,
       urgency: input.urgency === "out" || existing.urgency === "out" ? "out" : input.urgency === "low" || existing.urgency === "low" ? "low" : "normal",
-      note: input.note?.trim() ? [existing.note, input.note.trim()].filter(Boolean).join(" · ") : existing.note,
+      note: input.note?.trim() || existing.note,
       updatedAt: now
     };
     return { requests: requests.map((item) => item.id === existing.id ? request : item), request, merged: true };
