@@ -37,6 +37,42 @@ export function parseRequests(raw: string | null, fallback: RestockRequest[]): R
   }
 }
 
+function parseOptionalRequests(raw:string|null):RestockRequest[]|null {
+  if(raw===null) return null;
+  try {
+    const parsed:unknown=JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.every(isRequest) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reconciles the dashboard's versioned snapshot with the scan flow's shared store.
+ * Entries are merged by request id and the newest updatedAt wins. This prevents a
+ * scan made while the dashboard is closed from being overwritten during startup.
+ */
+export function reconcileRequestStores(
+  versionedRaw:string|null,
+  sharedRaw:string|null,
+  fallback:RestockRequest[]
+):RestockRequest[] {
+  const versioned=parseOptionalRequests(versionedRaw);
+  const shared=parseOptionalRequests(sharedRaw);
+  if(versioned===null && shared===null) return fallback;
+
+  const byId=new Map<string,RestockRequest>();
+  for(const request of [...(versioned??[]),...(shared??[])]){
+    const existing=byId.get(request.id);
+    if(!existing || new Date(request.updatedAt).getTime()>=new Date(existing.updatedAt).getTime()){
+      byId.set(request.id,request);
+    }
+  }
+  return [...byId.values()].sort((a,b)=>
+    new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
+  );
+}
+
 export function parseEventMap(raw:string|null):Record<string,DemoRequestEvent[]> {
   if(!raw) return {};
   try {

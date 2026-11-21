@@ -36,7 +36,7 @@ import {
   DASH_STORAGE_KEY,
   LEGACY_SCAN_STORAGE_KEY,
   parseEventMap,
-  parseRequests,
+  reconcileRequestStores,
   type DemoRequestEvent
 } from "@/lib/demo-storage";
 
@@ -109,20 +109,21 @@ export default function Dashboard() {
   const [ready,setReady]=useState(false);
 
   useEffect(()=>{
-    const loadRequests=(preferLegacy=false)=>{
-      const first=preferLegacy?LEGACY_SCAN_STORAGE_KEY:DASH_STORAGE_KEY;
-      const second=preferLegacy?DASH_STORAGE_KEY:LEGACY_SCAN_STORAGE_KEY;
-      const raw=localStorage.getItem(first) ?? localStorage.getItem(second);
-      setRequests(parseRequests(raw,seedRequests));
+    const loadRequests=()=>{
+      setRequests(reconcileRequestStores(
+        localStorage.getItem(DASH_STORAGE_KEY),
+        localStorage.getItem(LEGACY_SCAN_STORAGE_KEY),
+        seedRequests
+      ));
     };
     loadRequests();
     setEvents({...seedEvents,...parseEventMap(localStorage.getItem(DASH_EVENT_KEY))});
     const onStorage=(event:StorageEvent)=>{
       if(event.key===DASH_STORAGE_KEY) loadRequests();
-      if(event.key===LEGACY_SCAN_STORAGE_KEY) loadRequests(true);
+      if(event.key===LEGACY_SCAN_STORAGE_KEY) loadRequests();
       if(event.key===DASH_EVENT_KEY) setEvents({...seedEvents,...parseEventMap(event.newValue)});
     };
-    const onScan=()=>loadRequests(true);
+    const onScan=()=>loadRequests();
     window.addEventListener("storage",onStorage);
     window.addEventListener("scanstock:requests",onScan);
     setReady(true);
